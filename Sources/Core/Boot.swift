@@ -13,9 +13,9 @@ final class BootWidget: Widget {
     static var greeting: String?
     static func currentGreeting(now: Date = Date()) -> String {
         let h = Calendar.current.component(.hour, from: now)
-        if (5..<12).contains(h) { return "Bom dia! ✦ Antigravity pronto" }
-        if (12..<18).contains(h) { return "Boa tarde! ✦ Antigravity pronto" }
-        return "Boa noite! ✦ Antigravity pronto"
+        if (5..<12).contains(h) { return L10n.t("boot.morning") }
+        if (12..<18).contains(h) { return L10n.t("boot.afternoon") }
+        return L10n.t("boot.evening")
     }
     private(set) var total = 5.5
     /// Moments the hammer lands / the glow starts / Agy lands (for syncing sound in the promo video).
@@ -248,6 +248,94 @@ final class BootWidget: Widget {
             ctx.setFillColor((i % 2 == 0 ? Theme.amber : Theme.accent).withAlphaComponent(a).cgColor)
             ctx.fill(CGRect(x: x - 0.75, y: y - 2, width: 1.5, height: 4))
             ctx.fill(CGRect(x: x - 2, y: y - 0.75, width: 4, height: 1.5))
+        }
+    }
+}
+
+/// Closing animation (~1.8s): Agy waves goodbye, widgets shrink/fade out in sequence, then Agy fades out.
+final class ShutdownWidget: Widget {
+    struct Slot { let rect: NSRect; let image: NSImage }
+    private(set) var total = 1.8
+    private var slots: [Slot] = []
+    private let agy = Agy()
+    private var start = 0.0
+    private var timer: Timer?
+    var onFinish: (() -> Void)?
+
+    static func make(page: PageConfig, width: CGFloat, env: Env) -> ShutdownWidget {
+        let w = ShutdownWidget(config: WidgetConfig(type: "shutdown", options: ["width": width]), env: env)
+        var placed: [(Widget?, CGFloat)] = []
+        for item in page.items {
+            if item.type == "spacer", item.number("width") == nil { placed.append((nil, 0)); continue }
+            if item.type == "fan", !FanControl.isSupported, !Clock.isDemo { continue }
+            guard let v = Registry.make(item, env: env) else { continue }
+            placed.append((v, v.fixedWidth))
+        }
+        let gap: CGFloat = 8
+        let used = placed.reduce(0) { $0 + $1.1 } + gap * CGFloat(max(0, placed.count - 1))
+        let flexCount = placed.filter { $0.0 == nil }.count
+        let flex = flexCount > 0 ? max(0, (width - used) / CGFloat(flexCount)) : 0
+        var x: CGFloat = 0
+        let holder = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 30))
+        for (v, vw) in placed {
+            guard let v else { x += flex + gap; continue }
+            v.translatesAutoresizingMaskIntoConstraints = true
+            v.frame = NSRect(x: 0, y: 0, width: vw, height: 30)
+            holder.addSubview(v)
+            v.update(); v.animate(frame: 1)
+            v.subviews.forEach { $0.needsDisplay = true }
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(vw * 2), pixelsHigh: 60, bitsPerSample: 8, samplesPerPixel: 4,
+                                       hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            rep.size = NSSize(width: vw, height: 30)
+            v.cacheDisplay(in: v.bounds, to: rep)
+            let img = NSImage(size: rep.size)
+            img.addRepresentation(rep)
+            w.slots.append(Slot(rect: NSRect(x: x, y: 0, width: vw, height: 30), image: img))
+            v.removeFromSuperview()
+            x += vw + gap
+        }
+        return w
+    }
+
+    func run() {
+        start = Clock.t()
+        timer?.invalidate()
+        let tm = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.needsDisplay = true
+            if Clock.t() - self.start >= self.total {
+                self.timer?.invalidate()
+                self.onFinish?()
+            }
+        }
+        RunLoop.main.add(tm, forMode: .common)
+        timer = tm
+    }
+
+    override func tapped(at p: NSPoint) { timer?.invalidate(); onFinish?() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let e = Clock.isDemo ? Clock.t() : Clock.t() - start
+        let n = max(1, slots.count)
+        for (i, s) in slots.enumerated() {
+            let t0 = 0.15 + Double(i) / Double(n) * 0.7
+            let p = max(0, min(1, (e - t0) / 0.35))
+            let a = CGFloat(1 - p)
+            if a <= 0.01 { continue }
+            let scale = CGFloat(1 - 0.25 * p)
+            let r = NSRect(x: s.rect.midX - s.rect.width * scale / 2, y: 15 - 15 * scale, width: s.rect.width * scale, height: 30 * scale)
+            s.image.draw(in: r, from: .zero, operation: .sourceOver, fraction: a, respectFlipped: true, hints: nil)
+        }
+        let agyAlpha = CGFloat(e < 1.35 ? min(1, e / 0.25) : max(0, (1.8 - e) / 0.45))
+        if agyAlpha > 0.01, let ctx = NSGraphicsContext.current?.cgContext {
+            let bye = L10n.t("shutdown.bye")
+            drawText(bye, font: Theme.font(12, .semibold), color: Theme.starlight.withAlphaComponent(agyAlpha),
+                     in: NSRect(x: bounds.width - 310, y: 8.5, width: 240, height: 15), align: .right)
+            agy.mood = .wave
+            ctx.saveGState()
+            ctx.setAlpha(agyAlpha)
+            agy.draw(ctx: ctx, origin: CGPoint(x: bounds.width - 60, y: 3), p: 2.5, t: Clock.t())
+            ctx.restoreGState()
         }
     }
 }
