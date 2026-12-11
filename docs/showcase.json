@@ -1,0 +1,29 @@
+// Pages used to render the README gallery (AntigravityBar --render-preview docs/img --config docs/showcase.json)
+{
+  "pages": [
+    { "name": "panel-brightness", "items": [
+      { "type": "page", "target": "__back", "symbol": "xmark" }, { "type": "brightness", "width": 672 },
+      { "type": "night-shift", "width": 96 }, { "type": "keyboard-light", "width": 180 }
+    ]},
+    { "name": "panel-volume", "items": [
+      { "type": "page", "target": "__back", "symbol": "xmark" }, { "type": "volume", "width": 640 },
+      "mute", { "type": "output-device", "width": 220 }
+    ]},
+    { "name": "gallery-media", "items": [
+      { "type": "now-playing", "width": 230 }, "visualizer", "media-controls",
+      "agy-avatar", "agy-sessions", "agy-limits", "spacer", "mute"
+    ]},
+    { "name": "gallery-focus", "items": [
+      "pomodoro", "stopwatch", "calendar", "battery", "date",
+      { "type": "world-clock", "timezone": "Asia/Tokyo", "label": "Tokyo" }, "uptime"
+    ]},
+    { "name": "gallery-custom", "items": [
+      { "type": "app", "app": "com.apple.Safari" }, { "type": "app", "app": "com.apple.Terminal" }, { "type": "app", "app": "com.apple.finder" },
+      { "type": "button", "symbol": "globe", "label": "antigravity", "width": 106, "tap": "url:https://antigravity.google" },
+      { "type": "script", "command": "echo main", "label": "GIT BRANCH", "symbol": "arrow.triangle.branch", "width": 110 },
+      { "type": "key", "keys": "cmd+shift+4", "symbol": "camera.metering.matrix", "label": "Snip", "width": 70 },
+      { "type": "text", "text": "liftoff 🚀", "width": 90 },
+      "wifi", "sleep-display", "network", "spacer", "page:main"
+    ]}
+  ]
+}
