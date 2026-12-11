@@ -173,7 +173,7 @@ final class IslandController {
     private var panelWidth: CGFloat { min(900, screen.frame.width - 60 - 2 * Self.ear - 2 * Self.pad) }
 
     /// Offscreen render of the island in a given state (for README images and tests).
-    func snapshot(_ s: State, peek kind: PeekKind = .claude) -> (NSImage, NSSize) {
+    func snapshot(_ s: State, peek kind: PeekKind = .antigravity) -> (NSImage, NSSize) {
         peekKind = kind
         state = s
         let sz = size(for: s)
