@@ -81,7 +81,7 @@ struct AppConfig {
     var chime = false
     var keepAwake = false          // stop macOS dimming the Touch Bar while you're using the Mac
     var bootAnimation = true       // 5-second intro where Agy builds the bar
-    var onlyWhenAntigravityOpen = true // only activate Touch Bar when Antigravity Desktop, IDE, or CLI is open
+    var onlyWhenAntigravityOpen = false // only activate Touch Bar when Antigravity Desktop, IDE, or CLI is open
     var island: [String: Any] = [:] // Dynamic-Island mode for notch Macs
     var prefs = Prefs()
 
@@ -118,7 +118,7 @@ struct AppConfig {
         c.chime = (root["chime"] as? NSNumber)?.boolValue ?? false
         c.keepAwake = (root["keepAwake"] as? NSNumber)?.boolValue ?? false
         c.bootAnimation = (root["bootAnimation"] as? NSNumber)?.boolValue ?? true
-        c.onlyWhenAntigravityOpen = (root["onlyWhenAntigravityOpen"] as? NSNumber)?.boolValue ?? true
+        c.onlyWhenAntigravityOpen = (root["onlyWhenAntigravityOpen"] as? NSNumber)?.boolValue ?? false
         c.island = root["island"] as? [String: Any] ?? [:]
         c.prefs = Prefs(root)
         for p in root["pages"] as? [[String: Any]] ?? [] {
@@ -176,7 +176,7 @@ struct AppConfig {
       "escButton": "auto",      // "auto" adds an Esc key on Macs without a physical one
       "fps": 20,                // animation frame rate (12 = lightest, 30 = silkiest)
       "keepAwake": false,       // true = never let macOS dim/turn off the Touch Bar while you use the Mac
-      "onlyWhenAntigravityOpen": true, // true = only show Touch Bar when Antigravity Desktop, IDE, or CLI is open
+      "onlyWhenAntigravityOpen": false, // true = only show Touch Bar when Antigravity Desktop, IDE, or CLI is open
       "pages": [
         {
           "name": "main",
@@ -189,7 +189,8 @@ struct AppConfig {
             { "type": "clock", "width": 82 },
             "spacer",
             { "type": "brightness", "style": "compact" },
-            { "type": "volume", "style": "compact" }
+            { "type": "volume", "style": "compact" },
+            { "type": "fan", "style": "compact" }
           ]
         },
         {

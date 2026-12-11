@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     private var lastPresent = 0.0
     private var antigravityRunning = false
     private var hasPlayedIntro = false
+    private var isShuttingDown = false
     private var shouldShowBar: Bool { !config.onlyWhenAntigravityOpen || antigravityRunning }
     private(set) var island: IslandController?
     /// false on Macs without a Touch Bar (then AntigravityBar runs as a notch "Dynamic Island").
@@ -33,8 +34,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     func applicationDidFinishLaunching(_ note: Notification) {
         let me = NSRunningApplication.current
         if !islandDemo, NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").contains(where: { $0 != me }) {
+            DistributedNotificationCenter.default().post(name: .init("com.antigravitybar.reopen"), object: nil)
             NSApp.terminate(nil)   // already running
             return
+        }
+        DistributedNotificationCenter.default().addObserver(forName: .init("com.antigravitybar.reopen"), object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            if self.hasTouchBar { self.presentFresh() } else { self.island?.force(.expanded) }
+            self.openCustomizer()
         }
         env.app = self
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)),
@@ -107,6 +114,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         boot.run()
     }
 
+    /// Closing animation (~1.8 s). Tap to skip.
+    @objc func playShutdown(completion: @escaping () -> Void = {}) {
+        guard hasTouchBar else { completion(); return }
+        let home = currentPage == Self.bootPage || currentPage == Self.panelPage ? (pageOrder.first ?? "main") : currentPage
+        let page = config.pages.first(where: { $0.name == home }) ?? config.pages.first ?? PageConfig(name: "main", items: [])
+        let shut = ShutdownWidget.make(page: page, width: 1004, env: env)
+        let id = NSTouchBarItem.Identifier("antigravitybar.__shutdown.\(UUID().uuidString.prefix(6))")
+        widgets[id] = shut
+        pages[Self.bootPage] = [id]
+        var finished = false
+        let finishOnce = { [weak self] in
+            guard !finished else { return }
+            finished = true
+            self?.pages[Self.bootPage] = nil
+            self?.widgets[id] = nil
+            completion()
+        }
+        shut.onFinish = finishOnce
+        showPage(Self.bootPage)
+        present()
+        shut.run()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { finishOnce() }
+    }
+
     // MARK: Notch island
 
     private func startIsland() {
@@ -136,6 +167,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         env.media.onTrackChange = { [weak self] t in
             if let t, t.playing { self?.island?.peek(.music, seconds: 3) }
         }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if hasTouchBar { presentFresh() } else { island?.force(.expanded) }
+        openCustomizer()
+        return true
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard hasTouchBar, touchBar.isVisible, !islandDemo, !isShuttingDown else { return .terminateNow }
+        isShuttingDown = true
+        playShutdown {
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     func applicationWillTerminate(_ note: Notification) {
@@ -206,6 +252,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
             if addEsc, !items.contains(where: { $0.type == "esc" }) { items.insert(WidgetConfig(type: "esc"), at: 0) }
             for (i, item) in items.enumerated() {
                 if item.type == "spacer", item.number("width") == nil { ids.append(.flexibleSpace); continue }
+                if item.type == "fan", !FanControl.isSupported, !Clock.isDemo { continue }
                 guard let w = Registry.make(item, env: env) else {
                     NSLog("AntigravityBar: unknown widget type \"\(item.type)\"")
                     continue
@@ -264,6 +311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         case "dj", "sound": return [WidgetConfig(type: "dj-board", options: ["width": full])]
         case "antigravity", "claude", "sessions": return [WidgetConfig(type: "antigravity-panel", options: ["width": full])]
         case "system": return [WidgetConfig(type: "system-panel", options: ["width": full])]
+        case "fan": return [WidgetConfig(type: "fan-panel", options: ["width": full])]
         default: return []
         }
     }
@@ -317,7 +365,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
             let n = pageOrder.count
             target = pageOrder[(i + (name == "next" ? 1 : n - 1)) % max(1, n)]
         }
-        guard let ids = pages[target] else { notify("No page \"\(target)\""); return }
+        guard let ids = pages[target] else { notify(L10n.t("notify.no_page", target)); return }
         currentPage = target
         touchBar.defaultItemIdentifiers = ids
         visibleWidgets.forEach { $0.update() }
@@ -464,7 +512,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         }
         // hot-reload config.json
         let m = (try? FileManager.default.attributesOfItem(atPath: AppConfig.url.path))?[.modificationDate] as? Date
-        if m != configMtime { loadConfig(); schedule(); notify("Config reloaded") }
+        if m != configMtime { loadConfig(); schedule(); notify(L10n.t("notify.config_reloaded")) }
     }
 
     private func animateFrame() {
@@ -491,6 +539,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         case "page": showPage(url.pathComponents.dropFirst().first ?? "main"); present()
         case "app-keys": minimize()
         case "intro", "boot": playIntro()
+        case "shutdown": playShutdown()
         case "config", "customize": openCustomizer()
         case "panel":
             let kind = url.pathComponents.dropFirst().first ?? "brightness"
@@ -533,27 +582,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
             m.target = self
             menu.addItem(m)
         }
-        add("Show AntigravityBar on Touch Bar", #selector(presentFresh))
-        add("Show App's Own Touch Bar Keys", #selector(menuMinimize))
-        let onlyOpen = NSMenuItem(title: "Only When Antigravity Is Open", action: #selector(toggleOnlyWhenOpen(_:)), keyEquivalent: "")
+        add(L10n.t("menu.show"), #selector(presentFresh))
+        add(L10n.t("menu.app_keys"), #selector(menuMinimize))
+        let onlyOpen = NSMenuItem(title: L10n.t("menu.only_open"), action: #selector(toggleOnlyWhenOpen(_:)), keyEquivalent: "")
         onlyWhenOpenItem = onlyOpen
         onlyOpen.target = self
         onlyOpen.state = config.onlyWhenAntigravityOpen ? .on : .off
         menu.addItem(onlyOpen)
         menu.addItem(.separator())
-        add("Customize…", #selector(openCustomizer), ",")
-        add("Edit config.json (advanced)", #selector(openConfig))
-        add("Reload Config", #selector(menuReload), "r")
-        let chime = NSMenuItem(title: "Chime When Antigravity Finishes", action: #selector(toggleChime(_:)), keyEquivalent: "")
+        add(L10n.t("menu.customize"), #selector(openCustomizer), ",")
+        add(L10n.t("menu.edit_config"), #selector(openConfig))
+        add(L10n.t("menu.reload"), #selector(menuReload), "r")
+        let chime = NSMenuItem(title: L10n.t("menu.chime"), action: #selector(toggleChime(_:)), keyEquivalent: "")
         chimeItem = chime
         chime.target = self
         chime.state = config.chime ? .on : .off
         menu.addItem(chime)
-        add("Refresh Quota & Recount Usage", #selector(rescan))
-        add("Replay Intro", #selector(playIntro))
+        add(L10n.t("menu.rescan"), #selector(rescan))
+        add(L10n.t("menu.replay_intro"), #selector(playIntro))
         menu.addItem(.separator())
-        add("AntigravityBar on GitHub", #selector(openGitHub))
-        menu.addItem(NSMenuItem(title: "Quit AntigravityBar (restore normal Touch Bar)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        add(L10n.t("menu.github"), #selector(openGitHub))
+        menu.addItem(NSMenuItem(title: L10n.t("menu.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         item.menu = menu
         statusItem = item
     }
