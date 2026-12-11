@@ -407,8 +407,8 @@ enum Keyboard {
             switch part {
             case "cmd", "command", "⌘": flags.insert(.maskCommand)
             case "shift", "⇧": flags.insert(.maskShift)
-            case "alt", "opt", "option", "⌃", "⌥": flags.insert(.maskAlternate)
-            case "ctrl", "control": flags.insert(.maskControl)
+            case "alt", "opt", "option", "⌥": flags.insert(.maskAlternate)
+            case "ctrl", "control", "⌃": flags.insert(.maskControl)
             case "fn": flags.insert(.maskSecondaryFn)
             default: key = codes[part]
             }
