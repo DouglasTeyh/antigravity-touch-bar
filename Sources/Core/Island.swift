@@ -20,7 +20,7 @@ final class IslandController {
     let realNotch: Bool
 
     private(set) var state = State.collapsed
-    private var peekKind = PeekKind.claude
+    private var peekKind = PeekKind.antigravity
     private var peekUntil = 0.0
     private var hovering = false
     private var pendingHover: DispatchWorkItem?
