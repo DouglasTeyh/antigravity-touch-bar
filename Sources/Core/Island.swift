@@ -217,7 +217,7 @@ final class IslandController {
     }
 
     /// For demos/tests: force a state.
-    func force(_ s: State, peek kind: PeekKind = .claude) {
+    func force(_ s: State, peek kind: PeekKind = .antigravity) {
         if s == .peek { peekKind = kind; peekUntil = Clock.t() + 3600 } else { peekUntil = 0 }
         apply(s)
     }
