@@ -927,3 +927,72 @@ final class AntigravityPanelWidget: PanelWidget {
         m.draw(with: r, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 }
+
+// MARK: - Fan Control Panel
+
+final class FanPanelWidget: PanelWidget {
+    private var fans: [FanControl.FanInfo] = []
+    private var targetPct: Float = 0.5
+    private var manualMode = false
+    private var permError = false
+    private var hitButtons: [(NSRect, Float?)] = [] // nil = Auto, else 0..1
+
+    override var agyMood: Agy.Mood { manualMode ? .cool : .idle }
+
+    override func update() {
+        fans = FanControl.readFans()
+        if let f = fans.first {
+            manualMode = f.isManual
+            if !manualMode {
+                let span = max(1, f.maxRPM - f.minRPM)
+                targetPct = max(0, min(1, Float(f.currentRPM - f.minRPM) / Float(span)))
+            }
+        }
+        needsDisplay = true
+    }
+
+    override func tapped(at p: NSPoint) {
+        env.lastTouch = Clock.t()
+        for (r, pct) in hitButtons where r.contains(p) {
+            let ok: Bool
+            if let pct {
+                targetPct = pct
+                manualMode = true
+                ok = FanControl.setSpeed(percent: pct)
+            } else {
+                manualMode = false
+                ok = FanControl.setAuto()
+            }
+            permError = !ok && FanControl.isSupported
+            update()
+            return
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        drawAgy()
+        hitButtons.removeAll()
+        let rpm = fans.first?.currentRPM ?? (Clock.isDemo ? 2450 : 0)
+        let modeText = permError ? L10n.t("fan.perm_hint") : (manualMode ? L10n.t("fan.manual") : L10n.t("fan.auto"))
+        caption(L10n.t("fan.title").uppercased(), x: 46, y: 2, w: 120)
+        drawText("\(rpm) RPM", font: Theme.mono(11, .bold), color: manualMode ? Theme.amber : Theme.starlight, in: NSRect(x: 46, y: 12, width: 85, height: 15))
+        drawText(modeText, font: Theme.font(8.5, .medium), color: permError ? Theme.amber : Theme.dim, in: NSRect(x: 132, y: 14, width: 110, height: 12))
+
+        let specs: [(String, Float?)] = [
+            (L10n.t("fan.auto"), nil),
+            ("50%", 0.5),
+            ("75%", 0.75),
+            (L10n.t("fan.max"), 1.0),
+        ]
+        let btnW: CGFloat = 68, gap: CGFloat = 6
+        var x = bounds.width - CGFloat(specs.count) * (btnW + gap)
+        for (title, pct) in specs {
+            let r = NSRect(x: x, y: 3, width: btnW, height: 24)
+            let active = (pct == nil && !manualMode) || (pct != nil && manualMode && abs(targetPct - pct!) < 0.08)
+            panel(r, color: active ? Theme.amber.withAlphaComponent(0.9) : Theme.panel, radius: 6)
+            drawText(title, font: Theme.font(10.5, .semibold), color: active ? Theme.ink : Theme.text, in: NSRect(x: r.minX, y: 8.5, width: r.width, height: 14), align: .center)
+            hitButtons.append((r, pct))
+            x += btnW + gap
+        }
+    }
+}

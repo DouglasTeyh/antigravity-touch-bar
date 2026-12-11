@@ -639,3 +639,201 @@ enum TouchBarDisplay {
         if let c = client, let set = fn("DFRBrightnessClientDisplaySetDimmingStep", SetStep.self) { _ = set(c, 2) }
     }
 }
+
+// MARK: - MacBook Fan Control (AppleSMC via IOKit)
+
+enum FanControl {
+    struct FanInfo {
+        let index: Int
+        let currentRPM: Int
+        let minRPM: Int
+        let maxRPM: Int
+        let isManual: Bool
+    }
+
+    private struct SMCKeyDataVers {
+        var major: UInt8 = 0
+        var minor: UInt8 = 0
+        var build: UInt8 = 0
+        var reserved: UInt8 = 0
+        var release: UInt16 = 0
+    }
+
+    private struct SMCKeyDataPLimitData {
+        var version: UInt16 = 0
+        var length: UInt16 = 0
+        var cpuPLimit: UInt32 = 0
+        var gpuPLimit: UInt32 = 0
+        var memPLimit: UInt32 = 0
+    }
+
+    private struct SMCKeyDataKeyInfo {
+        var dataSize: UInt32 = 0
+        var dataType: UInt32 = 0
+        var dataAttributes: UInt8 = 0
+    }
+
+    private struct SMCKeyData {
+        var key: UInt32 = 0
+        var vers = SMCKeyDataVers()
+        var pLimitData = SMCKeyDataPLimitData()
+        var keyInfo = SMCKeyDataKeyInfo()
+        var result: UInt8 = 0
+        var status: UInt8 = 0
+        var data8: UInt8 = 0
+        var data32: UInt32 = 0
+        var bytes: (
+            UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8,
+            UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8,
+            UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8,
+            UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8
+        ) = (0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0)
+    }
+
+    private static let kSMCReadKey: UInt8 = 5
+    private static let kSMCWriteKey: UInt8 = 6
+    private static let kSMCGetKeyInfo: UInt8 = 9
+    private static let kSMCHandleYPCEvent: UInt32 = 2
+
+    private static func fourCC(_ s: String) -> UInt32 {
+        var res: UInt32 = 0
+        for b in s.utf8.prefix(4) { res = (res << 8) | UInt32(b) }
+        return res
+    }
+
+    private static func openSMC() -> io_connect_t? {
+        let svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSMC"))
+        guard svc != 0 else { return nil }
+        defer { IOObjectRelease(svc) }
+        var conn: io_connect_t = 0
+        let kr = IOServiceOpen(svc, mach_task_self_, 0, &conn)
+        guard kr == kIOReturnSuccess, conn != 0 else { return nil }
+        return conn
+    }
+
+    private static func callSMC(_ conn: io_connect_t, input: inout SMCKeyData, output: inout SMCKeyData) -> kern_return_t {
+        var outSize = MemoryLayout<SMCKeyData>.stride
+        return IOConnectCallStructMethod(conn, kSMCHandleYPCEvent, &input, MemoryLayout<SMCKeyData>.stride, &output, &outSize)
+    }
+
+    private static func readKey(_ conn: io_connect_t, _ name: String) -> (dataType: UInt32, bytes: [UInt8])? {
+        var inp = SMCKeyData()
+        inp.key = fourCC(name)
+        inp.data8 = kSMCGetKeyInfo
+        var out = SMCKeyData()
+        guard callSMC(conn, input: &inp, output: &out) == kIOReturnSuccess, out.result == 0 else { return nil }
+        let size = Int(out.keyInfo.dataSize)
+        let dtype = out.keyInfo.dataType
+        guard size > 0, size <= 32 else { return nil }
+
+        inp = SMCKeyData()
+        inp.key = fourCC(name)
+        inp.keyInfo.dataSize = UInt32(size)
+        inp.data8 = kSMCReadKey
+        out = SMCKeyData()
+        guard callSMC(conn, input: &inp, output: &out) == kIOReturnSuccess, out.result == 0 else { return nil }
+        let arr = withUnsafeBytes(of: out.bytes) { Array($0.prefix(size)) }
+        return (dtype, arr)
+    }
+
+    @discardableResult
+    private static func writeKey(_ conn: io_connect_t, _ name: String, bytes: [UInt8]) -> Bool {
+        var inp = SMCKeyData()
+        inp.key = fourCC(name)
+        inp.data8 = kSMCGetKeyInfo
+        var out = SMCKeyData()
+        guard callSMC(conn, input: &inp, output: &out) == kIOReturnSuccess, out.result == 0 else { return false }
+        let size = Int(out.keyInfo.dataSize)
+        guard size > 0, bytes.count >= size else { return false }
+
+        inp = SMCKeyData()
+        inp.key = fourCC(name)
+        inp.keyInfo.dataSize = UInt32(size)
+        inp.data8 = kSMCWriteKey
+        withUnsafeMutableBytes(of: &inp.bytes) { buf in
+            for i in 0..<min(size, 32) { buf[i] = bytes[i] }
+        }
+        out = SMCKeyData()
+        let kr = callSMC(conn, input: &inp, output: &out)
+        return kr == kIOReturnSuccess && out.result == 0
+    }
+
+    private static func decodeRPM(_ dataType: UInt32, _ bytes: [UInt8]) -> Int {
+        if dataType == fourCC("flt "), bytes.count >= 4 {
+            let val = bytes.withUnsafeBytes { $0.load(as: Float.self) }
+            return max(0, Int(val.rounded()))
+        }
+        if dataType == fourCC("fpe2"), bytes.count >= 2 {
+            let raw = (UInt16(bytes[0]) << 8) | UInt16(bytes[1])
+            return Int(raw >> 2)
+        }
+        if bytes.count >= 2 {
+            let raw = (UInt16(bytes[0]) << 8) | UInt16(bytes[1])
+            return Int(raw >> 2)
+        }
+        return 0
+    }
+
+    private static func encodeRPM(_ dataType: UInt32, rpm: Int) -> [UInt8] {
+        if dataType == fourCC("flt ") {
+            var f = Float(rpm)
+            return withUnsafeBytes(of: &f) { Array($0) }
+        }
+        let raw = UInt16(max(0, min(16383, rpm))) << 2
+        return [UInt8(raw >> 8), UInt8(raw & 0xFF)]
+    }
+
+    static let fanCount: Int = {
+        guard let conn = openSMC() else { return 0 }
+        defer { IOServiceClose(conn) }
+        guard let (_, bytes) = readKey(conn, "FNum"), let first = bytes.first else { return 0 }
+        return Int(first)
+    }()
+
+    static var isSupported: Bool { fanCount > 0 }
+
+    static func readFans() -> [FanInfo] {
+        let count = fanCount
+        guard count > 0, let conn = openSMC() else { return [] }
+        defer { IOServiceClose(conn) }
+        var mask: UInt16 = 0
+        if let (_, mb) = readKey(conn, "FS! "), mb.count >= 2 {
+            mask = (UInt16(mb[0]) << 8) | UInt16(mb[1])
+        }
+        var out: [FanInfo] = []
+        for i in 0..<count {
+            let ac = readKey(conn, "F\(i)Ac").map { decodeRPM($0.dataType, $0.bytes) } ?? 0
+            let mn = readKey(conn, "F\(i)Mn").map { decodeRPM($0.dataType, $0.bytes) } ?? 1200
+            let mx = readKey(conn, "F\(i)Mx").map { decodeRPM($0.dataType, $0.bytes) } ?? 6000
+            let manual = (mask & (1 << i)) != 0
+            out.append(FanInfo(index: i, currentRPM: ac, minRPM: mn, maxRPM: max(mn + 1, mx), isManual: manual))
+        }
+        return out
+    }
+
+    @discardableResult
+    static func setAuto() -> Bool {
+        guard fanCount > 0, let conn = openSMC() else { return false }
+        defer { IOServiceClose(conn) }
+        return writeKey(conn, "FS! ", bytes: [0, 0])
+    }
+
+    @discardableResult
+    static func setSpeed(percent: Float) -> Bool {
+        let count = fanCount
+        guard count > 0, let conn = openSMC() else { return false }
+        defer { IOServiceClose(conn) }
+        let p = max(0, min(1, percent))
+        let mask = UInt16((1 << count) - 1)
+        guard writeKey(conn, "FS! ", bytes: [UInt8(mask >> 8), UInt8(mask & 0xFF)]) else { return false }
+        var ok = true
+        for i in 0..<count {
+            let mn = readKey(conn, "F\(i)Mn").map { decodeRPM($0.dataType, $0.bytes) } ?? 1200
+            let mx = readKey(conn, "F\(i)Mx").map { decodeRPM($0.dataType, $0.bytes) } ?? 6000
+            let target = mn + Int((Float(max(0, mx - mn)) * p).rounded())
+            let dtype = readKey(conn, "F\(i)Tg")?.dataType ?? fourCC("fpe2")
+            if !writeKey(conn, "F\(i)Tg", bytes: encodeRPM(dtype, rpm: target)) { ok = false }
+        }
+        return ok
+    }
+}

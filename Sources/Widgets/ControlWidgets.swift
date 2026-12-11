@@ -477,3 +477,18 @@ final class DockWidget: Widget {
         }
     }
 }
+
+// MARK: - Fan control
+
+/// Compact MacBook fan button; tap opens the full fan-control panel.
+final class FanWidget: IconButtonWidget {
+    override class var defaultWidth: CGFloat { 50 }
+    override var defaultSymbol: String { "fanblades.fill" }
+    override var isActive: Bool { FanControl.readFans().contains { $0.isManual } }
+    override var activeColor: NSColor { Theme.amber }
+
+    override func defaultTap(at p: NSPoint) {
+        if env.app?.expand("fan") == true { return }
+        if isActive { _ = FanControl.setAuto() } else { _ = FanControl.setSpeed(percent: 0.75) }
+    }
+}

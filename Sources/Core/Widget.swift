@@ -207,6 +207,7 @@ enum Registry {
         ("volume", VolumeWidget.self, "Volume. Compact: tap to mute / unmute, slide to adjust, hold for the DJ board (fader, deck, output)"),
         ("keyboard-light", KeyboardLightWidget.self, "Keyboard backlight slider (style: slider | compact)"),
         ("night-shift", NightShiftWidget.self, "Toggle Night Shift (warmer screen at night)"),
+        ("fan", FanWidget.self, "MacBook fan speed control (Auto / 50% / 75% / Max)"),
         ("output-device", OutputDeviceWidget.self, "Current sound output — tap to switch speakers / headphones / AirPods"),
         ("mute", MuteWidget.self, "Mute toggle"),
         ("mic-mute", MicMuteWidget.self, "Microphone mute toggle — great for calls"),
@@ -233,6 +234,7 @@ enum Registry {
     static let panels: [(name: String, type: Widget.Type)] = [
         ("usage-panel", UsagePanelWidget.self), ("time-panel", TimePanelWidget.self),
         ("dj-board", DJBoardWidget.self), ("system-panel", SystemPanelWidget.self), ("antigravity-panel", AntigravityPanelWidget.self),
+        ("fan-panel", FanPanelWidget.self),
     ]
 
     static func make(_ c: WidgetConfig, env: Env) -> Widget? {
