@@ -254,7 +254,7 @@ final class DateWidget: Widget {
     override func draw(_ dirtyRect: NSRect) {
         let now = Clock.date()
         let r = NSRect(x: bounds.midX - 14, y: 1.5, width: 28, height: 27)
-        panel(r, color: Theme.cream, radius: 5)
+        panel(r, color: Theme.starlight, radius: 5)
         let top = NSRect(x: r.minX, y: r.minY, width: r.width, height: 8)
         NSGraphicsContext.saveGraphicsState()
         NSBezierPath(roundedRect: r, xRadius: 5, yRadius: 5).addClip()

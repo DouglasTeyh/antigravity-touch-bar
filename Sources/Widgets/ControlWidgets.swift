@@ -79,7 +79,7 @@ class SliderWidget: Widget {
     func write(_ v: Float) {}
     func symbol(for v: Float) -> String { "circle" }
     var title: String { "" }
-    var tint: NSColor { Theme.cream }
+    var tint: NSColor { Theme.starlight }
     var muted: Bool { false }
     func altAction() {}                          // icon tap (slider) / hold (compact)
     var altActive: Bool { false }
@@ -310,7 +310,7 @@ final class DarkModeWidget: IconButtonWidget {
     override var defaultSymbol: String { "circle.lefthalf.filled" }
     override var defaultLabel: String? { "Dark" }
     override var isActive: Bool { SystemActions.isDarkMode }
-    override var activeColor: NSColor { Theme.cream }
+    override var activeColor: NSColor { Theme.starlight }
     override func defaultTap(at p: NSPoint) { SystemActions.toggleDarkMode() }
 }
 

@@ -257,8 +257,8 @@ final class CustomizerModel: ObservableObject {
     }
     private var undoStack: [[EditablePage]] = []
 
-    static let accents: [(String, String)] = [("Antigravity", "#4C9BFF"), ("Cosmic", "#4C9BFF"), ("Mint", "#3CCB8B"),
-                                              ("Grape", "#A47CF3"), ("Rose", "#FF6B8B"), ("Graphite", "#9AA0A6")]
+    static let accents: [(String, String)] = [("Antigravity", "#4C9BFF"), ("Nebula", "#7B61FF"), ("Cyan", "#38BDF8"),
+                                              ("Mint", "#3CCB8B"), ("Rose", "#FF6B8B"), ("Graphite", "#9AA0A6")]
 
     init() { load() }
 

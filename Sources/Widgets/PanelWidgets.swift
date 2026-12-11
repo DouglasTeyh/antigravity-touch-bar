@@ -5,7 +5,7 @@ import CoreAudio
 import QuartzCore
 
 // Full-width "expanded" views that open when you tap a widget (like tapping brightness on the stock
-// Control Strip). Each one has a mini Clawd on the left who reacts to what the panel shows.
+// Control Strip). Each one has a mini Agy on the left who reacts to what the panel shows.
 //
 //   tap Plan limits / Claude usage → usage panel      tap Clock / Date / Battery → time panel
 //   tap Now playing / hold Volume → DJ board       tap CPU / Memory / Stats / Disk → system panel
@@ -17,7 +17,7 @@ class PanelWidget: Widget {
     private var lastAgy = 0.0
     private var lastSecond = -1
 
-    /// Mood for the mini Clawd on the left.
+    /// Mood for the mini Agy on the left.
     var agyMood: Agy.Mood { .idle }
     /// Redraw every frame (true) or once a second.
     var smooth: Bool { false }
@@ -47,7 +47,7 @@ class PanelWidget: Widget {
         NSRect(x: x, y: 5, width: 1, height: 20).fill()
     }
 
-    /// Splits the width after Clawd into columns with the given weights.
+    /// Splits the width after Agy into columns with the given weights.
     func columns(_ weights: [CGFloat], start: CGFloat = 46) -> [NSRect] {
         let total = weights.reduce(0, +)
         let avail = bounds.width - start - 6
@@ -137,7 +137,7 @@ enum BatteryInfo {
         if Clock.isDemo { return Details(health: 91, cycles: 214, adapterWatts: 96, temperature: 31.4, condition: nil) }
         if let (t, d) = cache, Clock.t() - t < 30 { return d }
         var d = Details()
-        let svc = IOServiceGetMatchingService(kIOMasterPortDefault, IOServiceMatching("AppleSmartBattery"))
+        let svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
         if svc != 0 {
             defer { IOObjectRelease(svc) }
             func num(_ k: String) -> Int? {
@@ -203,7 +203,7 @@ final class TimePanelWidget: PanelWidget {
         // 60 ticks for the minute
         let tickW = r.width / 60
         for i in 0..<60 {
-            (i <= sec ? (i % 15 == 0 ? Theme.cream : Theme.accent) : Theme.faint.withAlphaComponent(0.35)).setFill()
+            (i <= sec ? (i % 15 == 0 ? Theme.starlight : Theme.accent) : Theme.faint.withAlphaComponent(0.35)).setFill()
             NSRect(x: r.minX + CGFloat(i) * tickW, y: i % 5 == 0 ? 24.5 : 25.5, width: max(1, tickW - 1.2), height: i % 5 == 0 ? 3 : 2).fill()
         }
         divider(at: c[0].maxX)
@@ -213,7 +213,7 @@ final class TimePanelWidget: PanelWidget {
         let wd = DateFormatter(); wd.dateFormat = "EEEE"
         let full = DateFormatter(); full.setLocalizedDateFormatFromTemplate("MMMM d, y")
         let page = NSRect(x: r.minX, y: 2, width: 24, height: 26)
-        panel(page, color: Theme.cream, radius: 4.5)
+        panel(page, color: Theme.starlight, radius: 4.5)
         Theme.red.setFill()
         NSBezierPath(roundedRect: NSRect(x: page.minX, y: page.minY, width: page.width, height: 7), xRadius: 3, yRadius: 3).fill()
         NSRect(x: page.minX, y: page.minY + 4, width: page.width, height: 3).fill()
@@ -477,7 +477,7 @@ final class DJBoardWidget: PanelWidget {
         arm.move(to: NSPoint(x: l.disc.maxX + 2, y: l.disc.minY + 1))
         arm.line(to: NSPoint(x: l.disc.maxX - 4, y: playing ? l.disc.midY + 5 : l.disc.minY + 8))
         arm.lineWidth = 1.5; arm.lineCapStyle = .round
-        Theme.cream.withAlphaComponent(0.8).setStroke(); arm.stroke()
+        Theme.starlight.withAlphaComponent(0.8).setStroke(); arm.stroke()
 
         // track info
         if let tr = track {
@@ -547,7 +547,7 @@ final class DJBoardWidget: PanelWidget {
             NSRect(x: rail.minX + rail.width * CGFloat(i) / 10 - 0.5, y: i % 5 == 0 ? 24 : 25, width: 1, height: i % 5 == 0 ? 4 : 3).fill()
         }
         let cap = NSRect(x: capX - 5, y: 11.5, width: 10, height: 17)
-        (dragging ? Theme.cream : Theme.rgb(0xD9D4CC)).setFill()
+        (dragging ? Theme.starlight : Theme.rgb(0xD9D4CC)).setFill()
         NSBezierPath(roundedRect: cap, xRadius: 2, yRadius: 2).fill()
         Theme.ink.setFill()
         NSRect(x: cap.minX + 1.5, y: cap.midY - 0.6, width: cap.width - 3, height: 1.2).fill()
