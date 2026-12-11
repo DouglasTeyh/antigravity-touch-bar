@@ -246,7 +246,7 @@ final class MediaMonitor {
                 self.busy = false
                 self.needsPermission = denied ? player : nil
                 let changed = result != self.track
-                if let result, changed { self.trackChangedAt = Clock.t() }
+                if result != nil, changed { self.trackChangedAt = Clock.t() }
                 self.track = result
                 if changed { self.onTrackChange?(result) }
                 if let t = result { self.loadArtwork(for: t) }

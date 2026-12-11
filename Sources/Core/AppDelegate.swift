@@ -20,6 +20,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     private var minimized = false
     private var minimizedFor: pid_t?
     private var lastPresent = 0.0
+    private var antigravityRunning = false
+    private var hasPlayedIntro = false
+    private var shouldShowBar: Bool { !config.onlyWhenAntigravityOpen || antigravityRunning }
     private(set) var island: IslandController?
     /// false on Macs without a Touch Bar (then AntigravityBar runs as a notch "Dynamic Island").
     let hasTouchBar = SystemActions.processRunning("TouchBarServer")
@@ -57,14 +60,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
 
         let ws = NSWorkspace.shared.notificationCenter
         ws.addObserver(self, selector: #selector(appActivated(_:)), name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        ws.addObserver(self, selector: #selector(workspaceAppsChanged(_:)), name: NSWorkspace.didLaunchApplicationNotification, object: nil)
+        ws.addObserver(self, selector: #selector(workspaceAppsChanged(_:)), name: NSWorkspace.didTerminateApplicationNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         for n in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
             ws.addObserver(self, selector: #selector(wake), name: n, object: nil)
         }
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(wake), name: .init("com.apple.screenIsUnlocked"), object: nil)
 
-        if hasTouchBar && !islandDemo {
-            if config.bootAnimation { playIntro() } else { present() }
+        antigravityRunning = checkAntigravityRunning()
+        if hasTouchBar && !islandDemo && shouldShowBar {
+            if config.bootAnimation {
+                hasPlayedIntro = true
+                playIntro()
+            } else {
+                present()
+            }
         }
         if config.bootAnimation { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.island?.peek(.antigravity, seconds: 3) } }
     }
@@ -145,7 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         var awakeTick = 0
         // (measured: macOS dims at 60 s and 75 s of no input) — re-light within a quarter second.
         let awake = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
-            guard let self, self.config.keepAwake, self.hasTouchBar, !self.islandDemo else { return }
+            guard let self, self.config.keepAwake, self.hasTouchBar, !self.islandDemo, self.shouldShowBar else { return }
             awakeTick &+= 1
             let idle = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!)
             if idle > 55 || awakeTick % 20 == 0 { TouchBarDisplay.keepLit() }
@@ -164,10 +175,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         env.antigravity.showActivity = c.prefs.activityInStatus
         configError = err
         chimeItem?.state = c.chime ? .on : .off
+        onlyWhenOpenItem?.state = c.onlyWhenAntigravityOpen ? .on : .off
         configMtime = (try? FileManager.default.attributesOfItem(atPath: AppConfig.url.path))?[.modificationDate] as? Date
         if let a = c.accent { Theme.accent = a }
         if let err { NSLog("AntigravityBar: \(err)"); notify("⚠️ \(err)") }
         build()
+        syncBarVisibility()
     }
 
     private static var needsEsc: Bool {
@@ -210,7 +223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         touchBar = bar
         if pages[currentPage] == nil || currentPage == Self.panelPage || currentPage == Self.bootPage { currentPage = pageOrder.first ?? "main" }
         touchBar.defaultItemIdentifiers = pages[currentPage] ?? []
-        if !minimized, lastPresent > 0 { present() }
+        if shouldShowBar, !minimized, lastPresent > 0 { present() }
         if lastPresent > 0 || island != nil { startIsland() }
     }
 
@@ -218,6 +231,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
 
     private var returnPage = "main"
     private weak var chimeItem: NSMenuItem?
+    private weak var onlyWhenOpenItem: NSMenuItem?
     private static let panelPage = "__panel"
 
     /// Full-width control panel, like tapping brightness/volume on the stock Control Strip.
@@ -355,14 +369,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         TouchBarPrivate.minimize(touchBar)
     }
 
-    private func restoreIfMinimized() { if minimized { present() } }
+    private func restoreIfMinimized() {
+        guard shouldShowBar else { return }
+        if minimized { present() }
+    }
+
+    private func checkAntigravityRunning() -> Bool {
+        SystemActions.isAntigravityRunning() || env.antigravity.sessions.values.contains { $0.pid > 1 }
+    }
+
+    private func deactivateBar() {
+        TouchBarPrivate.dismiss(touchBar)
+        minimized = false
+        minimizedFor = nil
+        lastPresent = 0
+        hasPlayedIntro = false
+    }
+
+    private func syncBarVisibility() {
+        antigravityRunning = checkAntigravityRunning()
+        guard hasTouchBar, !islandDemo else { return }
+        if shouldShowBar {
+            if !touchBar.isVisible && !minimized {
+                if !hasPlayedIntro && config.bootAnimation {
+                    hasPlayedIntro = true
+                    playIntro()
+                } else {
+                    presentFresh()
+                }
+            }
+        } else if touchBar.isVisible || lastPresent > 0 {
+            deactivateBar()
+        }
+    }
+
+    @objc private func workspaceAppsChanged(_ note: Notification) {
+        syncBarVisibility()
+    }
 
     /// macOS takes the Touch Bar back after sleep, lock, or when TouchBarServer restarts.
     /// Every 2 s: if our bar isn't on screen and the user didn't ask to hide it, put it back.
     private var failedPresents = 0
 
     private func watchdog() {
-        guard hasTouchBar, !islandDemo else { return }
+        guard hasTouchBar, !islandDemo, shouldShowBar else { return }
         guard !minimized else { return }
         let anyTouch = visibleWidgets.contains { $0.pressed }
         guard !anyTouch, CACurrentMediaTime() - lastPresent > 1.5 else { return }
@@ -373,6 +423,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     }
 
     @objc private func appActivated(_ note: Notification) {
+        guard shouldShowBar else { return }
         let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         if minimized { if app?.processIdentifier != minimizedFor { present() } } else { present() }
     }
@@ -392,10 +443,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
             guard let self else { return }
             self.wakePending = false
-            if !self.minimized { self.presentFresh() }
+            if self.shouldShowBar, !self.minimized { self.presentFresh() }
             // if the system wasn't ready yet, try once more (the watchdog keeps watching after that)
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { [weak self] in
-                guard let self, !self.minimized, !self.touchBar.isVisible else { return }
+                guard let self, self.shouldShowBar, !self.minimized, !self.touchBar.isVisible else { return }
                 self.presentFresh()
             }
         }
@@ -405,6 +456,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
 
     private func tick() {
         env.tick()
+        syncBarVisibility()
         if hasTouchBar, touchBar.isVisible { visibleWidgets.forEach { $0.update() } }
         if currentPage == Self.panelPage, Clock.t() - env.lastTouch > panelTimeout, !visibleWidgets.contains(where: { $0.pressed }),
            !env.recountingUsage {   // stay open while a usage recount runs, so you see the result
@@ -483,6 +535,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         }
         add("Show AntigravityBar on Touch Bar", #selector(presentFresh))
         add("Show App's Own Touch Bar Keys", #selector(menuMinimize))
+        let onlyOpen = NSMenuItem(title: "Only When Antigravity Is Open", action: #selector(toggleOnlyWhenOpen(_:)), keyEquivalent: "")
+        onlyWhenOpenItem = onlyOpen
+        onlyOpen.target = self
+        onlyOpen.state = config.onlyWhenAntigravityOpen ? .on : .off
+        menu.addItem(onlyOpen)
         menu.addItem(.separator())
         add("Customize…", #selector(openCustomizer), ",")
         add("Edit config.json (advanced)", #selector(openConfig))
@@ -502,6 +559,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     }
 
     @objc private func menuMinimize() { minimize() }
+    @objc private func toggleOnlyWhenOpen(_ sender: NSMenuItem) {
+        config.onlyWhenAntigravityOpen.toggle()
+        sender.state = config.onlyWhenAntigravityOpen ? .on : .off
+        syncBarVisibility()
+    }
     @objc private func menuReload() { loadConfig(); schedule() }
     /// Counts every transcript again from scratch, then shows the result on the Touch Bar.
     @objc private func rescan() { env.quota.refresh(); env.usage.refresh(full: true) { [weak self] in self?.expand("usage") } ; expand("usage") }

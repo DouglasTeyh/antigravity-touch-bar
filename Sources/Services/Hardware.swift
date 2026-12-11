@@ -199,6 +199,11 @@ enum SystemActions {
 
     /// Whether a process with this exact name is running (no shell, no pgrep).
     static func processRunning(_ name: String) -> Bool {
+        anyProcessRunning([name])
+    }
+
+    /// Whether any process with a name in `names` is running (no shell, no pgrep).
+    static func anyProcessRunning(_ names: Set<String>) -> Bool {
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL]
         var size = 0
         guard sysctl(&mib, 3, nil, &size, nil, 0) == 0 else { return false }
@@ -209,9 +214,26 @@ enum SystemActions {
         for i in 0..<(size / MemoryLayout<kinfo_proc>.stride) {
             var comm = procs[i].kp_proc.p_comm
             let n = withUnsafeBytes(of: &comm) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-            if n == name { return true }
+            if names.contains(n) { return true }
         }
         return false
+    }
+
+    /// Whether Antigravity Desktop, Antigravity IDE, or Antigravity CLI (`agy`) is currently running.
+    static func isAntigravityRunning() -> Bool {
+        let selfBundle = Bundle.main.bundleIdentifier ?? "com.antigravitybar.touchbar"
+        for app in NSWorkspace.shared.runningApplications {
+            if let bid = app.bundleIdentifier {
+                if bid == selfBundle || bid == "com.antigravitybar.touchbar" { continue }
+                if bid == "com.google.antigravity" || bid == "com.google.antigravity-ide" { return true }
+                let low = bid.lowercased()
+                if low.contains("antigravity") && !low.contains("antigravitybar") { return true }
+            }
+            if let name = app.localizedName, name == "Antigravity" || name == "Antigravity IDE" {
+                return true
+            }
+        }
+        return anyProcessRunning(["agy", "antigravity", "antigravity-cli"])
     }
 
     static func sleepDisplay() { run("/usr/bin/pmset", ["displaysleepnow"]) }

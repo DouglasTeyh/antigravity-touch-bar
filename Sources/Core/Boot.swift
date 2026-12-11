@@ -10,7 +10,13 @@ final class BootWidget: Widget {
     private enum Step { case pop, walk(from: CGFloat, to: CGFloat), hammer(slot: Int), glow, plop(from: CGFloat, to: CGFloat), leave(from: CGFloat) }
     private struct Segment { let t0: Double; let t1: Double; let step: Step }
 
-    static var greeting = "Let's build!"
+    static var greeting: String?
+    static func currentGreeting(now: Date = Date()) -> String {
+        let h = Calendar.current.component(.hour, from: now)
+        if (5..<12).contains(h) { return "Bom dia! ✦ Antigravity pronto" }
+        if (12..<18).contains(h) { return "Boa tarde! ✦ Antigravity pronto" }
+        return "Boa noite! ✦ Antigravity pronto"
+    }
     private(set) var total = 5.5
     /// Moments the hammer lands / the glow starts / Agy lands (for syncing sound in the promo video).
     private(set) var impacts: [Double] = []
@@ -82,7 +88,7 @@ final class BootWidget: Widget {
         // so the finish is a short hop home instead of a run across the whole bar.
         startX = width - 52
         var pos = startX
-        segments.append(Segment(t0: 0, t1: 0.55, step: .pop)); t = 0.55
+        segments.append(Segment(t0: 0, t1: 1.4, step: .pop)); t = 1.4
         let hammerTime = min(0.3, 2.6 / Double(max(1, slots.count)))
         let speed: CGFloat = 900
         let homeIndex = slots.firstIndex { $0.isHome }
@@ -187,8 +193,8 @@ final class BootWidget: Widget {
             origin = CGPoint(x: startX, y: Self.walkY - (1 - pop) * 12)
             alpha = pop
             if e > 0.1 {
-                drawText(Self.greeting, font: Theme.font(10.5, .semibold), color: Theme.starlight.withAlphaComponent(CGFloat(min(1, (e - 0.1) / 0.2))),
-                         in: NSRect(x: startX - 166, y: 8.5, width: 160, height: 15), align: .right)
+                drawText(Self.greeting ?? Self.currentGreeting(), font: Theme.font(11.5, .semibold), color: Theme.starlight.withAlphaComponent(CGFloat(min(1, (e - 0.1) / 0.2))),
+                         in: NSRect(x: startX - 328, y: 8.5, width: 320, height: 15), align: .right)
             }
         case .walk(let a, let b):
             agy.mood = .working

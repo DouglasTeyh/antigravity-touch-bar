@@ -27,6 +27,16 @@ struct AntigravitySession {
 /// via ~/.antigravitybar/sessions/*.json, ~/.antigravitybar/events.jsonl, and passive transcript discovery.
 final class AntigravityMonitor {
     enum Kind { case idle, working, done, attention }
+    enum FilterMode: String, CaseIterable {
+        case all, active, pinned
+        var label: String {
+            switch self {
+            case .all: return "ALL"
+            case .active: return "ACT"
+            case .pinned: return "PIN"
+            }
+        }
+    }
 
     struct DoneEvent { let conversationId: String; let pid: Int32; let surface: String; let name: String; let duration: TimeInterval; let at: Date }
     struct Attention { let message: String; let at: Date }
@@ -69,6 +79,12 @@ final class AntigravityMonitor {
     }
     private(set) var activity: [String: Activity] = [:]
     private var transcriptSize: [String: UInt64] = [:]
+    private(set) var pinnedIds: Set<String> = []
+    private(set) var customOrder: [String] = []
+    private(set) var dismissedIds: Set<String> = []
+    var filterMode: FilterMode = .all
+    private var lastInterruptAt: [String: Date] = [:]
+    private var orderPath: String { home + "/.antigravitybar/task-order.json" }
     private var lastActivityPoll = 0.0
     var showActivity = true
     var wantActivityUntil = 0.0
@@ -76,6 +92,77 @@ final class AntigravityMonitor {
     init() {
         let attrs = try? FileManager.default.attributesOfItem(atPath: eventsPath)
         eventsOffset = (attrs?[.size] as? NSNumber)?.uint64Value ?? 0
+        loadOrder()
+    }
+
+    private func loadOrder() {
+        guard let data = FileManager.default.contents(atPath: orderPath),
+              let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        if let p = j["pinned"] as? [String] { pinnedIds = Set(p) }
+        if let o = j["order"] as? [String] { customOrder = o }
+    }
+
+    private func saveOrder() {
+        let dir = home + "/.antigravitybar"
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let payload: [String: Any] = ["pinned": Array(pinnedIds).sorted(), "order": customOrder]
+        if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted]) {
+            try? data.write(to: URL(fileURLWithPath: orderPath), options: .atomic)
+        }
+    }
+
+    func cycleFilter() {
+        let all = FilterMode.allCases
+        let idx = all.firstIndex(of: filterMode) ?? 0
+        filterMode = all[(idx + 1) % all.count]
+    }
+
+    func togglePin(_ conversationId: String) {
+        if pinnedIds.contains(conversationId) { pinnedIds.remove(conversationId) }
+        else { pinnedIds.insert(conversationId) }
+        if !customOrder.contains(conversationId) { customOrder.append(conversationId) }
+        saveOrder()
+    }
+
+    func moveTask(_ conversationId: String, delta: Int) {
+        for r in rows where !customOrder.contains(r.conversationId) { customOrder.append(r.conversationId) }
+        guard let i = customOrder.firstIndex(of: conversationId) else { return }
+        let target = i + delta
+        guard target >= 0, target < customOrder.count else { return }
+        customOrder.swapAt(i, target)
+        saveOrder()
+    }
+
+    func dismissTask(_ conversationId: String) {
+        dismissedIds.insert(conversationId)
+        attention[conversationId] = nil
+        if let s = sessions[conversationId], s.pid <= 1 {
+            try? FileManager.default.removeItem(atPath: sessionsDir + "/\(conversationId).json")
+            sessions[conversationId] = nil
+        } else if let s = sessions[conversationId], !isActive(s.status) {
+            sessions[conversationId] = nil
+        }
+    }
+
+    @discardableResult
+    func interruptTask(_ conversationId: String) -> String {
+        guard let s = sessions[conversationId] else { return "Gone" }
+        if s.pid > 1 {
+            let now = Date()
+            if let last = lastInterruptAt[conversationId], now.timeIntervalSince(last) < 3 {
+                kill(s.pid, SIGTERM)
+                lastInterruptAt[conversationId] = nil
+                return "Terminated"
+            }
+            kill(s.pid, SIGINT)
+            lastInterruptAt[conversationId] = now
+            attention[conversationId] = nil
+            return "Interrupted"
+        }
+        SystemActions.activateOwner(of: s.pid, surface: s.surface)
+        attention[conversationId] = nil
+        if !isActive(s.status) { dismissedIds.insert(conversationId) }
+        return "Focused"
     }
 
     func poll() {
@@ -134,6 +221,7 @@ final class AntigravityMonitor {
                 let nowActive = isActive(status)
 
                 if nowActive && !wasActive {
+                    dismissedIds.remove(cid)
                     activeSince[cid] = min(updated, now)
                     if initialized { lastActivity = now }
                 }
@@ -398,17 +486,26 @@ final class AntigravityMonitor {
         let task: String
         let now: String
         let since: Date
+        var isPinned: Bool = false
     }
 
     var rows: [Row] {
         if Clock.isDemo { return Self.demoRows(Clock.t()) }
         let now = Date()
         func rank(_ k: Kind) -> Int { switch k { case .attention: return 0; case .working: return 1; case .done: return 2; case .idle: return 3 } }
-        return sessions.values.map { s -> Row in
+        let orderIndex = Dictionary(uniqueKeysWithValues: customOrder.enumerated().map { ($1, $0) })
+        return sessions.values.compactMap { s -> Row? in
+            if dismissedIds.contains(s.conversationId) { return nil }
             var k: Kind = .idle
             if attention[s.conversationId] != nil { k = .attention }
             else if isActive(s.status) { k = .working }
             else if let d = lastDone, d.conversationId == s.conversationId, now.timeIntervalSince(d.at) < 120 { k = .done }
+            let pinned = pinnedIds.contains(s.conversationId)
+            switch filterMode {
+            case .all: break
+            case .active: if k != .working && k != .attention { return nil }
+            case .pinned: if !pinned { return nil }
+            }
             let a = activity[s.conversationId]
             var line = a?.now ?? ""
             if k != .working, a?.thinking == true { line = "" }
@@ -417,8 +514,12 @@ final class AntigravityMonitor {
             let task = !(a?.task ?? "").isEmpty ? a!.task : Self.cleanUserRequest(s.lastUserInput)
             let model = !s.model.isEmpty ? s.model : (a?.model ?? "")
             return Row(conversationId: s.conversationId, pid: s.pid, surface: s.surface, model: model,
-                       project: s.displayName, name: "", kind: k, task: task, now: line, since: since)
-        }.sorted { rank($0.kind) != rank($1.kind) ? rank($0.kind) < rank($1.kind) : $0.since > $1.since }
+                       project: s.displayName, name: "", kind: k, task: task, now: line, since: since, isPinned: pinned)
+        }.sorted { a, b in
+            if a.isPinned != b.isPinned { return a.isPinned }
+            if let ia = orderIndex[a.conversationId], let ib = orderIndex[b.conversationId], ia != ib { return ia < ib }
+            return rank(a.kind) != rank(b.kind) ? rank(a.kind) < rank(b.kind) : a.since > b.since
+        }
     }
 
     static func demoRows(_ t: Double) -> [Row] {

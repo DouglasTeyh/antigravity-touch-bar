@@ -686,7 +686,20 @@ final class SystemPanelWidget: PanelWidget {
 
 final class AntigravityPanelWidget: PanelWidget {
     override var smooth: Bool { true }
-    private var cards: [(NSRect, Int32, String)] = []
+    private struct CardHit {
+        let rect: NSRect
+        let actionRect: NSRect
+        let conversationId: String
+        let pid: Int32
+        let surface: String
+        let isActive: Bool
+    }
+    private var cardHits: [CardHit] = []
+    private var filterRect = NSRect.zero
+    private var selectedId: String?
+    private var actionButtons: [(NSRect, String)] = []
+    private var lastTouchPoint = NSPoint.zero
+    private var feedback: (String, Double)?
     private var lastDraw = 0.0
     private var offset = 0
 
@@ -712,10 +725,65 @@ final class AntigravityPanelWidget: PanelWidget {
         return (n, min(440, (avail - gap * CGFloat(n - 1)) / CGFloat(n)))
     }
 
+    override func touchDown(_ p: NSPoint) {
+        lastTouchPoint = p
+    }
+
+    override func defaultHold() -> Bool {
+        guard selectedId == nil,
+              let hit = cardHits.first(where: { $0.rect.contains(lastTouchPoint) && $0.conversationId != "__more" }) else {
+            return false
+        }
+        selectedId = hit.conversationId
+        needsDisplay = true
+        return true
+    }
+
     override func defaultTap(at p: NSPoint) {
-        guard let hit = cards.first(where: { $0.0.contains(p) }) else { return }
-        if hit.1 == -1 { offset += max(1, cards.count - 1); needsDisplay = true; return }
-        SystemActions.activateOwner(of: hit.1, surface: hit.2)
+        if let sid = selectedId {
+            guard let btn = actionButtons.first(where: { $0.0.contains(p) }) else { return }
+            switch btn.1 {
+            case "back": selectedId = nil
+            case "pin":
+                env.antigravity.togglePin(sid)
+                feedback = (env.antigravity.pinnedIds.contains(sid) ? "Pinned" : "Unpinned", Clock.t() + 1.5)
+            case "left": env.antigravity.moveTask(sid, delta: -1)
+            case "right": env.antigravity.moveTask(sid, delta: 1)
+            case "stop":
+                let msg = env.antigravity.interruptTask(sid)
+                feedback = (msg, Clock.t() + 1.8)
+            case "dismiss":
+                env.antigravity.dismissTask(sid)
+                selectedId = nil
+            case "open":
+                if let row = env.antigravity.rows.first(where: { $0.conversationId == sid }) {
+                    SystemActions.activateOwner(of: row.pid, surface: row.surface)
+                }
+                selectedId = nil
+            default: break
+            }
+            needsDisplay = true
+            return
+        }
+        if filterRect.contains(p) {
+            env.antigravity.cycleFilter()
+            offset = 0
+            needsDisplay = true
+            return
+        }
+        guard let hit = cardHits.first(where: { $0.rect.contains(p) }) else { return }
+        if hit.conversationId == "__more" { offset += max(1, cardHits.count - 1); needsDisplay = true; return }
+        if hit.actionRect.contains(p) {
+            if hit.isActive {
+                let msg = env.antigravity.interruptTask(hit.conversationId)
+                feedback = (msg, Clock.t() + 1.8)
+            } else {
+                env.antigravity.dismissTask(hit.conversationId)
+            }
+            needsDisplay = true
+            return
+        }
+        SystemActions.activateOwner(of: hit.pid, surface: hit.surface)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -724,15 +792,31 @@ final class AntigravityPanelWidget: PanelWidget {
         let t = Clock.t()
         let now = Date()
         var rows = env.antigravity.rows
-        if !env.prefs.showIdleSessions { rows = rows.filter { $0.kind != .idle } }
+        if !env.prefs.showIdleSessions && env.antigravity.filterMode == .all { rows = rows.filter { $0.kind != .idle } }
+
+        if let sid = selectedId, let row = rows.first(where: { $0.conversationId == sid }) {
+            drawActionBar(for: row, now: now, t: t)
+            return
+        }
+        selectedId = nil
+        actionButtons = []
+
+        let fMode = env.antigravity.filterMode
+        filterRect = NSRect(x: 46, y: 1.5, width: 36, height: 27)
+        panel(filterRect, color: fMode == .all ? Theme.panel : Theme.accent.withAlphaComponent(0.24), radius: 6)
+        drawText(fMode.label, font: Theme.mono(9, .bold), color: fMode == .all ? Theme.dim : Theme.accent,
+                 in: NSRect(x: filterRect.minX, y: 9, width: filterRect.width, height: 12), align: .center)
+
         if offset >= rows.count { offset = 0 }
         rows = Array(rows[offset...] + rows[..<offset])
-        let start: CGFloat = 46
-        cards = []
+        let start: CGFloat = 88
+        cardHits = []
         guard !rows.isEmpty else {
-            drawText("No Antigravity sessions open", font: Theme.font(11, .semibold), color: Theme.text,
+            let emptyTitle = fMode == .all ? "No Antigravity sessions open" : "No \(fMode.label.lowercased()) tasks"
+            let emptySub = fMode == .all ? "run `agy` in Terminal, or open Antigravity / Antigravity IDE" : "tap \(fMode.label) to switch filter"
+            drawText(emptyTitle, font: Theme.font(11, .semibold), color: Theme.text,
                      in: NSRect(x: start + 4, y: 2.5, width: bounds.width - start - 10, height: 14))
-            drawText("run `agy` in Terminal, or open Antigravity / Antigravity IDE", font: Theme.font(8.5, .medium), color: Theme.dim,
+            drawText(emptySub, font: Theme.font(8.5, .medium), color: Theme.dim,
                      in: NSRect(x: start + 4, y: 16, width: bounds.width - start - 10, height: 12))
             return
         }
@@ -747,7 +831,7 @@ final class AntigravityPanelWidget: PanelWidget {
                 drawText("+\(more + 1) more", font: Theme.font(11, .semibold), color: Theme.text, in: NSRect(x: x + 10, y: 3, width: w - 16, height: 14))
                 let names = rows.suffix(more + 1).map(\.project).joined(separator: ", ")
                 drawText(names, font: Theme.font(8.5, .medium), color: Theme.dim, in: NSRect(x: x + 10, y: 16, width: w - 16, height: 12))
-                cards.append((r, -1, ""))
+                cardHits.append(CardHit(rect: r, actionRect: .zero, conversationId: "__more", pid: -1, surface: "", isActive: false))
                 continue
             }
             let row = rows[i]
@@ -763,12 +847,22 @@ final class AntigravityPanelWidget: PanelWidget {
             color.setFill()
             NSBezierPath(roundedRect: NSRect(x: x + 3, y: 6, width: 2.5, height: 18), xRadius: 1.25, yRadius: 1.25).fill()
 
-            let tx = x + 10, tw = w - 14
+            let isActive = row.kind == .working || row.kind == .attention
+            let actionRect = NSRect(x: x + w - 24, y: 4, width: 20, height: 22)
+            panel(actionRect, color: isActive ? Theme.red.withAlphaComponent(0.22) : Theme.faint.withAlphaComponent(0.18), radius: 4)
+            drawText(isActive ? "■" : "✕", font: Theme.font(9, .bold), color: isActive ? Theme.red : Theme.dim,
+                     in: NSRect(x: actionRect.minX, y: 8.5, width: actionRect.width, height: 13), align: .center)
+
+            let tx = x + 10, tw = w - 36
             let statusFont = Theme.mono(8.5, .semibold)
-            let sw = min(64, (status as NSString).size(withAttributes: [.font: statusFont]).width + 2)
-            drawText(status, font: statusFont, color: row.kind == .idle ? Theme.dim : color, in: NSRect(x: x + w - sw - 5, y: 3.5, width: sw, height: 12), align: .right)
+            let sw = min(60, (status as NSString).size(withAttributes: [.font: statusFont]).width + 2)
+            drawText(status, font: statusFont, color: row.kind == .idle ? Theme.dim : color, in: NSRect(x: actionRect.minX - sw - 4, y: 3.5, width: sw, height: 12), align: .right)
             let badge = row.surface.uppercased()
-            let title = NSMutableAttributedString(string: "[\(badge)] ", attributes: [.font: Theme.mono(8, .bold), .foregroundColor: Theme.cosmicLight])
+            let title = NSMutableAttributedString()
+            if row.isPinned {
+                title.append(NSAttributedString(string: "★ ", attributes: [.font: Theme.font(9, .bold), .foregroundColor: Theme.amber]))
+            }
+            title.append(NSAttributedString(string: "[\(badge)] ", attributes: [.font: Theme.mono(8, .bold), .foregroundColor: Theme.cosmicLight]))
             title.append(NSAttributedString(string: row.project, attributes: [.font: Theme.font(10.5, .bold), .foregroundColor: Theme.starlight]))
             drawAttributed(title, in: NSRect(x: tx, y: 2, width: tw - sw - 6, height: 14))
 
@@ -781,8 +875,49 @@ final class AntigravityPanelWidget: PanelWidget {
                 line = "last: " + line
             }
             drawText(line, font: Theme.font(8.5, .medium), color: lineColor, in: NSRect(x: tx, y: 15.5, width: tw, height: 12))
-            cards.append((r, row.pid, row.surface))
+            cardHits.append(CardHit(rect: r, actionRect: actionRect, conversationId: row.conversationId, pid: row.pid, surface: row.surface, isActive: isActive))
         }
+
+        if let fb = feedback, t < fb.1 {
+            let fr = NSRect(x: bounds.width - 94, y: 3, width: 88, height: 24)
+            panel(fr, color: Theme.ink.withAlphaComponent(0.92), radius: 5)
+            drawText(fb.0, font: Theme.font(9, .bold), color: Theme.starlight, in: NSRect(x: fr.minX, y: 8, width: fr.width, height: 12), align: .center)
+        }
+    }
+
+    private func drawActionBar(for row: AntigravityMonitor.Row, now: Date, t: Double) {
+        actionButtons = []
+        let back = NSRect(x: 46, y: 2, width: 32, height: 26)
+        panel(back, color: Theme.panel, radius: 6)
+        drawText("←", font: Theme.font(12, .bold), color: Theme.text, in: NSRect(x: back.minX, y: 7, width: back.width, height: 15), align: .center)
+        actionButtons.append((back, "back"))
+
+        let isActive = row.kind == .working || row.kind == .attention
+        let specs: [(String, String, CGFloat, NSColor, NSColor)] = [
+            ("pin", row.isPinned ? "★" : "☆", 32, row.isPinned ? Theme.amber.withAlphaComponent(0.24) : Theme.panel, row.isPinned ? Theme.amber : Theme.text),
+            ("left", "◀", 30, Theme.panel, Theme.text),
+            ("right", "▶", 30, Theme.panel, Theme.text),
+            (isActive ? "stop" : "dismiss", isActive ? "■ Stop" : "✕ Hide", 62,
+             isActive ? Theme.red.withAlphaComponent(0.25) : Theme.panel, isActive ? Theme.red : Theme.dim),
+            ("open", "↗ Open", 64, Theme.accent.withAlphaComponent(0.24), Theme.accent),
+        ]
+
+        var rx = bounds.width - 6
+        for (id, label, w, bg, fg) in specs.reversed() {
+            rx -= w
+            let r = NSRect(x: rx, y: 2, width: w, height: 26)
+            panel(r, color: bg, radius: 6)
+            drawText(label, font: Theme.font(10, .bold), color: fg, in: NSRect(x: r.minX, y: 8, width: r.width, height: 13), align: .center)
+            actionButtons.append((r, id))
+            rx -= 5
+        }
+
+        let infoX: CGFloat = 86
+        let infoW = max(60, rx - infoX - 6)
+        let badge = row.surface.uppercased()
+        drawText("[\(badge)] \(row.project)", font: Theme.font(10.5, .bold), color: Theme.starlight, in: NSRect(x: infoX, y: 2, width: infoW, height: 14))
+        let sub = (feedback != nil && t < feedback!.1) ? feedback!.0 : (row.now.isEmpty ? row.task : row.now)
+        drawText(sub.isEmpty ? "hold action" : sub, font: Theme.font(8.5, .medium), color: Theme.dim, in: NSRect(x: infoX, y: 16, width: infoW, height: 12))
     }
 
     private func drawAttributed(_ s: NSAttributedString, in r: NSRect) {
